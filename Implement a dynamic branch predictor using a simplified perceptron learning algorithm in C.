@@ -1,0 +1,159 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+
+/* ---------------- CONFIGURATION ---------------- */
+#define HISTORY_LENGTH 16
+#define NUM_ENTRIES (1 << HISTORY_LENGTH)
+#define THRESHOLD 45
+
+/* ---------------- GLOBAL DATA ------------------ */
+unsigned int ghr = 0;
+int weights[NUM_ENTRIES][HISTORY_LENGTH + 1] = {0};
+
+/* ---------------- HELPER FUNCTIONS ------------- */
+int branch_to_signed(int taken) {
+    return taken ? 1 : -1;
+}
+
+void update_ghr(int actual_taken) {
+    ghr = ((ghr << 1) | actual_taken) & (NUM_ENTRIES - 1);
+}
+
+/* ---------------- PREDICTION ------------------- */
+int predict() {
+    int *w = weights[ghr];
+    long long y = w[0];
+
+    for (int i = 1; i <= HISTORY_LENGTH; i++) {
+        int xi = (ghr >> (i - 1)) & 1;
+        y += (long long)w[i] * branch_to_signed(xi);
+    }
+    return (y >= 0);
+}
+
+/* ---------------- TRAINING --------------------- */
+void train(int predicted_taken, int actual_taken) {
+    int *w = weights[ghr];
+    long long y = w[0];
+
+    for (int i = 1; i <= HISTORY_LENGTH; i++) {
+        int xi = (ghr >> (i - 1)) & 1;
+        y += (long long)w[i] * branch_to_signed(xi);
+    }
+
+    int t = branch_to_signed(actual_taken);
+    int p = branch_to_signed(predicted_taken);
+
+    if (t != p || llabs(y) <= THRESHOLD) {
+        w[0] += t;
+        for (int i = 1; i <= HISTORY_LENGTH; i++) {
+            int xi = (ghr >> (i - 1)) & 1;
+            w[i] += t * branch_to_signed(xi);
+        }
+    }
+}
+
+/* ---------------- BRANCH PROCESS --------------- */
+int process_branch(int actual_taken, int *predicted_taken) {
+    *predicted_taken = predict();
+    int mispredicted = (*predicted_taken != actual_taken);
+
+    train(*predicted_taken, actual_taken);
+    update_ghr(actual_taken);
+
+    return mispredicted;
+}
+
+/* ---------------- MAIN ------------------------- */
+int main() {
+
+    int base_trace[] = {1, 1, 0, 1, 0, 1, 1, 1, 0, 0, 1, 0, 1, 1, 0, 1,1,1,1,1,1,1, 1, 0, 1, 0, 1, 1, 1, 0, 0, 1, 0, 1, 1, 0, 1,1,1,1,1};
+
+
+    int repeat = 50;
+    int base_len = sizeof(base_trace) / sizeof(base_trace[0]);
+    int trace_len = base_len * repeat;
+
+  int *trace = malloc(trace_len * sizeof(int));
+if (!trace) {
+    printf("Memory allocation failed\n");
+    return 1;
+}
+
+    for (int i = 0; i < repeat; i++)
+        for (int j = 0; j < base_len; j++)
+            trace[i * base_len + j] = base_trace[j];
+
+    int total_mispred = 0;
+    int warmup_mispred = 0;
+    int warmup_len = trace_len / 4;
+
+    printf("============================================================\n");
+    printf("      PERCEPTRON BRANCH PREDICTOR SIMULATION\n");
+    printf("============================================================\n");
+    printf("History Length : %d\n", HISTORY_LENGTH);
+    printf("Threshold      : %d\n", THRESHOLD);
+    printf("Perceptrons    : %d\n", NUM_ENTRIES);
+    printf("Trace Length   : %d branches\n", trace_len);
+    printf("------------------------------------------------------------\n");
+    printf("First 25 Branches:\n");
+
+    for (int i = 0; i < trace_len; i++) {
+        int actual = trace[i];
+        int predicted;
+        unsigned int ghr_before = ghr;
+
+        int mis = process_branch(actual, &predicted);
+
+        total_mispred += mis;
+        if (i < warmup_len) warmup_mispred += mis;
+
+        if (i < 100) {
+            printf("Branch %3d: Actual=%d Pred=%d %s  GHR=0x%04X\n",
+                   i + 1, actual, predicted,
+                   mis ? "[MISS]" : "[ HIT]",
+                   ghr_before);
+        }
+    }
+
+    printf("------------------------------------------------------------\n");
+    printf("RESULTS\n");
+    printf("------------------------------------------------------------\n");
+    printf("Total Branches       : %d\n", trace_len);
+    printf("Total Mispredictions : %d\n", total_mispred);
+    printf("Accuracy             : %.2f%%\n",
+           100.0 * (trace_len - total_mispred) / trace_len);
+    printf("Misprediction Rate   : %.2f%%\n",
+           100.0 * total_mispred / trace_len);
+
+    int steady_mispred = total_mispred - warmup_mispred;
+    int steady_len = trace_len - warmup_len;
+
+    printf("\nWarm-up Phase (%d branches):\n", warmup_len);
+    printf("  Mispredictions     : %d (%.2f%%)\n",
+           warmup_mispred,
+           100.0 * warmup_mispred / warmup_len);
+
+    printf("Steady State (%d branches):\n", steady_len);
+    printf("  Mispredictions     : %d (%.2f%%)\n",
+           steady_mispred,
+           100.0 * steady_mispred / steady_len);
+
+    int active = 0;
+    for (int i = 0; i < NUM_ENTRIES; i++) {
+        for (int j = 0; j <= HISTORY_LENGTH; j++) {
+            if (weights[i][j] != 0) {
+                active++;
+                break;
+            }
+        }
+    }
+
+    printf("\nActive Perceptrons   : %d / %d (%.2f%%)\n",
+           active, NUM_ENTRIES,
+           100.0 * active / NUM_ENTRIES);
+
+    printf("============================================================\n");
+    return 0;
+}
